@@ -8,9 +8,10 @@ import 'package:livekit_client/livekit_client.dart';
 import 'engine.dart';
 import 'join.dart';
 import 'snapshot.dart';
+import 'volume.dart';
 
 /// LiveKit transport. One instance connects once. A new room needs a new engine.
-class LiveKitFluxioEngine implements FluxioEngine {
+class LiveKitFluxioEngine implements FluxioEngine, FluxioVolume {
   LiveKitFluxioEngine({Room? room})
     : _room =
           room ??
@@ -38,6 +39,9 @@ class LiveKitFluxioEngine implements FluxioEngine {
   var _reportedDisconnect = false;
   StreamSubscription<List<MediaDevice>>? _devices;
   var _deafened = false;
+  final _volumes = PeerVolumes<RemoteAudioTrack>(
+    (track, volume) => rtc.Helper.setVolume(volume, track.mediaStreamTrack),
+  );
 
   @override
   Stream<FluxioSnapshot> get changes => _changes.stream;
@@ -55,6 +59,10 @@ class LiveKitFluxioEngine implements FluxioEngine {
       ..on<ActiveSpeakersChangedEvent>((_) => _emitConnected())
       ..on<TrackSubscribedEvent>((event) {
         if (_deafened && event.track is AudioTrack) unawaited(event.track.disable());
+        final track = event.track;
+        if (track is RemoteAudioTrack && track.source == TrackSource.microphone) {
+          unawaited(_volumes.apply(event.participant.identity, track));
+        }
         _emitConnected();
       })
       ..on<TrackUnsubscribedEvent>((_) => _emitConnected())
@@ -105,6 +113,17 @@ class LiveKitFluxioEngine implements FluxioEngine {
     await _room.localParticipant?.setCameraEnabled(enabled);
     _cameraOn = enabled;
     _emitConnected();
+  }
+
+  @override
+  Future<void> setVolume(String identity, double volume) {
+    final remote = _room.remoteParticipants[identity];
+    return _volumes.set(identity, volume, [
+      if (remote != null)
+        for (final publication in remote.audioTrackPublications)
+          if (publication.source == TrackSource.microphone)
+            if (publication.track case final track?) track,
+    ]);
   }
 
   /// Deafen: stop hearing everybody else (voice channels). Not on [FluxioEngine] so fakes keep compiling.
