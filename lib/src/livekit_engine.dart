@@ -17,6 +17,9 @@ class LiveKitFluxioEngine implements FluxioEngine {
           Room(
             roomOptions: RoomOptions(
               adaptiveStream: true,
+              // Muting only disables the track, as on the web. Stopping the capture makes every unmute open the
+              // microphone again: slow, and it competes with other recorders in the app.
+              defaultAudioCaptureOptions: const AudioCaptureOptions(stopAudioCaptureOnMute: false),
               // Android: forcing the speakerphone here selects it explicitly and steals the audio from
               // Bluetooth or wired headphones. Routing is decided after connecting (_routeAudio).
               // iOS keeps the previous behaviour: the system already prefers connected headphones.
