@@ -5,4 +5,5 @@ export 'src/join.dart';
 export 'src/livekit_engine.dart' show LiveKitFluxioEngine;
 export 'src/room.dart';
 export 'src/snapshot.dart';
+export 'src/streams.dart';
 export 'src/volume.dart' show FluxioVolume;
