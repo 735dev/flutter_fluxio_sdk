@@ -4,11 +4,35 @@ import 'dart:io' show Platform;
 import 'package:flutter/widgets.dart' hide ConnectionState;
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 import 'package:livekit_client/livekit_client.dart';
+// ignore: implementation_imports
+import 'package:livekit_client/src/support/native_audio.dart';
+// ignore: implementation_imports
+import 'package:livekit_client/src/track/audio_management.dart';
 
 import 'engine.dart';
 import 'join.dart';
 import 'snapshot.dart';
 import 'volume.dart';
+
+/// Evita que `livekit_client 2.4.7` degrade `AVAudioSession` a `.soloAmbient` cuando no hay pistas
+/// activas (lo que corta la llamada al pasar a segundo plano en iOS).
+void configurarAudioIosVideollamada({required bool activo}) {
+  if (!Platform.isIOS) return;
+  if (!activo) {
+    onConfigureNativeAudio = defaultNativeAudioConfigurationFunc;
+    return;
+  }
+  onConfigureNativeAudio = (_) async => NativeAudioConfiguration(
+        appleAudioCategory: AppleAudioCategory.playAndRecord,
+        appleAudioCategoryOptions: {
+          AppleAudioCategoryOption.allowBluetooth,
+          AppleAudioCategoryOption.allowBluetoothA2DP,
+          AppleAudioCategoryOption.allowAirPlay,
+          AppleAudioCategoryOption.defaultToSpeaker,
+        },
+        appleAudioMode: AppleAudioMode.videoChat,
+      );
+}
 
 /// LiveKit transport. One instance connects once. A new room needs a new engine.
 class LiveKitFluxioEngine implements FluxioEngine, FluxioVolume {
@@ -58,6 +82,7 @@ class LiveKitFluxioEngine implements FluxioEngine, FluxioVolume {
       ..on<RoomDisconnectedEvent>(_onDisconnected)
       ..on<ParticipantConnectedEvent>((_) => _emitConnected())
       ..on<ParticipantDisconnectedEvent>((_) => _emitConnected())
+      ..on<ParticipantNameUpdatedEvent>((_) => _emitConnected())
       ..on<ActiveSpeakersChangedEvent>((_) => _emitConnected())
       ..on<TrackSubscribedEvent>((event) {
         if (_deafened && event.track is AudioTrack) unawaited(event.track.disable());
@@ -117,6 +142,26 @@ class LiveKitFluxioEngine implements FluxioEngine, FluxioVolume {
     await _room.localParticipant?.setCameraEnabled(enabled);
     _cameraOn = enabled;
     _emitConnected();
+  }
+
+  var _camaraFrontal = true;
+
+  /// Alterna entre cámara frontal y trasera si la cámara local está publicada.
+  Future<void> switchCamera() async {
+    if (_watch || !_cameraOn) return;
+    final local = _room.localParticipant;
+    if (local == null) return;
+    for (final pub in local.videoTrackPublications) {
+      final track = pub.track;
+      if (pub.source == TrackSource.camera && track is LocalVideoTrack) {
+        _camaraFrontal = !_camaraFrontal;
+        await track.setCameraPosition(
+          _camaraFrontal ? CameraPosition.front : CameraPosition.back,
+        );
+        _emitConnected();
+        return;
+      }
+    }
   }
 
   @override
@@ -204,6 +249,7 @@ class LiveKitFluxioEngine implements FluxioEngine, FluxioVolume {
       peers.add(
         FluxioPeer(
           identity: local.identity,
+          name: local.name,
           local: true,
           cameraOn: _cameraOn,
           microphoneOn: _microphoneOn,
@@ -218,6 +264,7 @@ class LiveKitFluxioEngine implements FluxioEngine, FluxioVolume {
       peers.add(
         FluxioPeer(
           identity: remote.identity,
+          name: remote.name,
           local: false,
           cameraOn: _hasCamera(remote),
           microphoneOn: _hasMicrophone(remote),

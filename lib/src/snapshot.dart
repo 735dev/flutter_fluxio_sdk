@@ -11,9 +11,11 @@ class FluxioPeer {
     required this.cameraOn,
     required this.microphoneOn,
     this.speaking = false,
+    this.name = '',
   });
 
   final String identity;
+  final String name;
   final bool local;
   final bool cameraOn;
   final bool microphoneOn;
